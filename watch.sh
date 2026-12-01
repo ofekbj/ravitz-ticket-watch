@@ -12,7 +12,8 @@
 set -u
 
 URL="https://app.to-mix.co.il/event/%d7%99%d7%94%d7%95%d7%93%d7%99%d7%aa-%d7%a8%d7%91%d7%99%d7%a5/"
-LAST_SHOW_DATE="20270130"          # stop checking after the last show
+LAST_SHOW_DATE="20270128"          # stop checking after the 28/1 show
+TARGET_DATE="28/01/27"             # the only show we alert on
 DIR="$(cd "$(dirname "$0")" && pwd)"
 STATE="$DIR/state"
 FAILS="$DIR/fail-count"
@@ -70,29 +71,27 @@ fail() {
 
 page=$(curl -sL --max-time 30 -A "Mozilla/5.0" "$URL") || fail "the page didn't load"
 
-# Number of future shows: the page shows "<strong>N</strong> אירועים עתידיים" (take the largest).
-total=$(printf '%s' "$page" | grep -oE '<strong>[0-9]+</strong> אירועים עתידיים' \
-        | grep -oE '[0-9]+' | sort -n | tail -1)
-[[ -n "$total" ]] || fail "couldn't find the number of shows on the page"
-
-# Sold-out shows: unique event ids that have the "הכרטיסים אזלו" label.
-soldout=$(printf '%s' "$page" | grep -oE 'sold-out-label"[^>]*data-event-id="[0-9]+"' \
-          | grep -oE '[0-9]+"$' | tr -d '"' | sort -un)
-nsold=$(printf '%s' "$soldout" | grep -c . || true)
+# Only the 28/01/27 show matters. Put each show card on its own line (cut at
+# its status label's event id) and keep the card(s) with that date.
+cards=$(printf '%s' "$page" | tr '\n\r' '  ' \
+        | awk '{ gsub(/<div class="event event--/, "\n&"); print }' \
+        | sed -E 's/(data-event-id="[0-9]+").*/\1/' | grep -F "$TARGET_DATE")
+[[ -n "$cards" ]] || fail "couldn't find the $TARGET_DATE show on the page"
 
 echo 0 > "$FAILS"
 
-if (( nsold >= total )); then
-  log "all $total shows still sold out (ids: $(echo $soldout))"
-  rm -f "$STATE"   # reset, so the next opening triggers an alert again
-  exit 0
+if printf '%s' "$cards" | grep -qE 'sold-out-label|event--sold-out'; then
+  log "$TARGET_DATE still sold out"; rm -f "$STATE"; exit 0
+fi
+if printf '%s' "$cards" | grep -q 'ticket-time'; then
+  log "$TARGET_DATE not on sale yet"; rm -f "$STATE"; exit 0
 fi
 
-key="total=$total sold=$(echo $soldout)"
+key="$TARGET_DATE on sale"
 if [[ "$(cat "$STATE" 2>/dev/null)" == "$key" ]]; then
-  log "tickets still available, alert already sent ($key)"; exit 0
+  log "$TARGET_DATE still on sale, alert already sent"; exit 0
 fi
 
-log "TICKETS AVAILABLE: $key"
-send_mail "🎟️ יש כרטיסים פנויים ליהודית רביץ!" "לפחות באחת מההופעות של יהודית רביץ כבר לא כתוב 'הכרטיסים אזלו' ($((total - nsold)) מתוך $total הופעות).
+log "TICKETS AVAILABLE: $TARGET_DATE"
+send_mail "🎟️ יש כרטיסים פנויים ליהודית רביץ ב־28/1!" "בהופעה של יהודית רביץ ביום חמישי 28/01/27 (היכל התרבות, 20:00) כבר לא כתוב 'הכרטיסים אזלו'.
 מהרו להזמין: $URL" "${TO[@]}" && echo "$key" > "$STATE"
