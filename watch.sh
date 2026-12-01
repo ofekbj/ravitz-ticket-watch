@@ -61,7 +61,7 @@ fi
 fail() {
   local n; n=$(( $(cat "$FAILS" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$FAILS"
   log "check failed ($n in a row): $1"
-  if [[ "$n" -eq 6 ]]; then
+  if [[ "$n" -eq 30 ]]; then
     send_mail "התראת הכרטיסים בענן לא עובדת" "הבדיקה של דף יהודית רביץ בענן נכשלת כבר חצי שעה: $1
 כנראה שהדף השתנה או שהאתר חוסם את GitHub. כדאי לבדוק ידנית: $URL" "$MAIL_FROM"
   fi

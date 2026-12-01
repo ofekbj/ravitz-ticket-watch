@@ -21,12 +21,21 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
 
+      # GitHub can't schedule more often than every 5 minutes, so each run
+      # checks 5 times, a minute apart (tests run once).
       - name: Check the page
-        run: ./watch.sh "${{ inputs.mode || 'check' }}"
+        run: |
+          mode="${{ inputs.mode || 'check' }}"
+          if [[ "$mode" != "check" ]]; then ./watch.sh "$mode"; exit $?; fi
+          for i in 1 2 3 4 5; do
+            ./watch.sh check
+            [[ $i -lt 5 ]] && sleep 60
+          done
+          exit 0
         env:
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
