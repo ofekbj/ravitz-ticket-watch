@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: check, test (sender only) or test-all (every recipient)
+        description: check, test (sender only), test-all (every recipient) or auth (Gmail login only)
         type: choice
-        options: [check, test, test-all]
+        options: [check, test, test-all, auth]
         default: check
 
 # At most one run going and one waiting; a second waiting run replaces the
@@ -27,7 +27,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 70
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v4
 
@@ -59,6 +59,19 @@ jobs:
         if: ${{ always() && (inputs.mode || 'check') == 'check' }}
         run: |
           if [[ "$(date +%Y%m%d)" > "20270128" ]]; then echo "past the show; chain ends"; exit 0; fi
-          gh workflow run watch.yml --ref main -R "$GITHUB_REPOSITORY" -f mode=check
+          # GitHub sometimes fails to start a dispatched run (startup_failure on
+          # 2026-12-07 broke the chain for hours), so confirm the next run is
+          # alive and dispatch again if not. Extra runs merge via concurrency.
+          for attempt in 1 2 3 4 5; do
+            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            gh workflow run watch.yml --ref main -R "$GITHUB_REPOSITORY" -f mode=check || { sleep 30; continue; }
+            sleep 150
+            alive=$(gh run list -R "$GITHUB_REPOSITORY" -w watch.yml -L 10 \
+              --json databaseId,createdAt,status \
+              -q "[.[] | select(.createdAt >= \"$since\" and .databaseId != $GITHUB_RUN_ID and .status != \"completed\")] | length")
+            if [[ "${alive:-0}" -gt 0 ]]; then echo "next run is alive (attempt $attempt)"; exit 0; fi
+            echo "next run did not start (attempt $attempt); dispatching again"
+          done
+          echo "could not start the next run"; exit 1
         env:
           GH_TOKEN: ${{ github.token }}

@@ -4,6 +4,7 @@
 #   ./watch.sh check      normal check (default)
 #   ./watch.sh test       send a test email to the sender only
 #   ./watch.sh test-all   send a test email to every recipient
+#   ./watch.sh auth       log in to Gmail without sending (checks the password)
 # Env (from Actions secrets):
 #   MAIL_FROM            sender Gmail address
 #   MAIL_TO              recipients, comma-separated
@@ -45,6 +46,15 @@ send_mail() {
     log "ERROR: mail send failed: $subject"; rm -f "$msg"; return 1
   fi
 }
+
+# Log in to Gmail and quit, without sending anything.
+if [[ "$MODE" == "auth" ]]; then
+  if curl -s --ssl-reqd --url "smtps://smtp.gmail.com:465" --user "$MAIL_FROM:$GMAIL_APP_PASSWORD" >/dev/null; then
+    log "gmail login ok"; exit 0
+  else
+    log "ERROR: gmail login failed"; exit 1
+  fi
+fi
 
 if [[ "$MODE" == "test" || "$MODE" == "test-all" ]]; then
   rcpt=("$MAIL_FROM"); [[ "$MODE" == "test-all" ]] && rcpt=("${TO[@]}")
