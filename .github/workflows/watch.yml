@@ -17,7 +17,7 @@ on:
 # At most one run going and one waiting; a second waiting run replaces the
 # first, so duplicate chains merge into one.
 concurrency:
-  group: watch
+  group: watch-${{ inputs.mode || 'check' }}
   cancel-in-progress: false
 
 permissions:
