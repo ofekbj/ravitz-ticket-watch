@@ -50,7 +50,7 @@ send_mail() {
 # Log in to Gmail and quit, without sending anything.
 if [[ "$MODE" == "auth" ]]; then
   if curl -s --ssl-reqd --url "smtps://smtp.gmail.com:465" --user "$MAIL_FROM:$GMAIL_APP_PASSWORD" >/dev/null; then
-    log "gmail login ok"; exit 0
+    log "gmail login ok; ${#TO[@]} recipient(s) configured"; exit 0
   else
     log "ERROR: gmail login failed"; exit 1
   fi
