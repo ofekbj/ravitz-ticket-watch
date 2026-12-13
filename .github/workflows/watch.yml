@@ -1,8 +1,8 @@
 name: watch
 
-# Each "check" run checks the page every minute for ~55 minutes, then starts
-# the next run itself (a run may start another via workflow_dispatch). The
-# schedule is only a backup: GitHub never fired it for this repo.
+# Each "check" run starts the next run at its beginning (the next one waits
+# until this one ends), then checks the page every minute for ~55 minutes. The
+# schedule is only a backup: GitHub fires it only rarely for this repo.
 on:
   schedule:
     - cron: "2-59/5 * * * *"
@@ -27,7 +27,7 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 80
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
 
@@ -40,38 +40,45 @@ jobs:
             git diff --cached --quiet && return 0
             git commit -q -m "update state" && git pull -q --rebase && git push -q || echo "state push failed"
           }
+          # Number of other check runs that are waiting or running.
+          others() {
+            gh run list -R "$GITHUB_REPOSITORY" -w watch.yml -L 10 --json databaseId,status \
+              -q "[.[] | select(.databaseId != $GITHUB_RUN_ID and .status != \"completed\")] | length"
+          }
+          # Start the next run now; it waits (concurrency) until this one ends,
+          # so the handover takes seconds. GitHub sometimes fails to start a
+          # dispatched run (startup_failure on 2026-12-07 broke the chain for
+          # hours), so confirm it is alive and dispatch again if not.
+          start_next() {
+            for attempt in 1 2 3 4 5; do
+              gh workflow run watch.yml --ref main -R "$GITHUB_REPOSITORY" -f mode=check || { sleep 30; continue; }
+              sleep 150
+              if [[ "$(others)" -gt 0 ]]; then echo "next run is alive (attempt $attempt)"; return 0; fi
+              echo "next run did not start (attempt $attempt); dispatching again"
+            done
+            echo "could not start the next run"
+          }
           mode="${{ inputs.mode || 'check' }}"
           if [[ "$mode" != "check" ]]; then ./watch.sh "$mode"; exit $?; fi
+          if [[ "$(date +%Y%m%d)" > "20270128" ]]; then echo "past the show; chain ends"; exit 0; fi
+          start_next &
           end=$(( $(date +%s) + 55*60 ))
           while (( $(date +%s) < end )); do
             ./watch.sh check
             save_state
             sleep 60
           done
+          wait
+          # Last safety net: if the waiting run was lost (e.g. replaced and
+          # cancelled), start one more before this run ends.
+          if [[ "$(others)" -eq 0 ]]; then
+            echo "no next run waiting; dispatching one"
+            gh workflow run watch.yml --ref main -R "$GITHUB_REPOSITORY" -f mode=check || echo "dispatch failed"
+          fi
           date -u +%G-W%V > heartbeat; save_state   # weekly commit keeps the repo active
           exit 0
         env:
+          GH_TOKEN: ${{ github.token }}
           MAIL_FROM: ${{ secrets.MAIL_FROM }}
           MAIL_TO: ${{ secrets.MAIL_TO }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
-
-      - name: Start the next run
-        if: ${{ always() && (inputs.mode || 'check') == 'check' }}
-        run: |
-          if [[ "$(date +%Y%m%d)" > "20270128" ]]; then echo "past the show; chain ends"; exit 0; fi
-          # GitHub sometimes fails to start a dispatched run (startup_failure on
-          # 2026-12-07 broke the chain for hours), so confirm the next run is
-          # alive and dispatch again if not. Extra runs merge via concurrency.
-          for attempt in 1 2 3 4 5; do
-            since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-            gh workflow run watch.yml --ref main -R "$GITHUB_REPOSITORY" -f mode=check || { sleep 30; continue; }
-            sleep 150
-            alive=$(gh run list -R "$GITHUB_REPOSITORY" -w watch.yml -L 10 \
-              --json databaseId,createdAt,status \
-              -q "[.[] | select(.createdAt >= \"$since\" and .databaseId != $GITHUB_RUN_ID and .status != \"completed\")] | length")
-            if [[ "${alive:-0}" -gt 0 ]]; then echo "next run is alive (attempt $attempt)"; exit 0; fi
-            echo "next run did not start (attempt $attempt); dispatching again"
-          done
-          echo "could not start the next run"; exit 1
-        env:
-          GH_TOKEN: ${{ github.token }}
